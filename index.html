@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Black Hole Saver</title>
+<style>
+:root{--glow:#c77dff;--text:#f3e8ff;--muted:#a78bca;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#05010a;color:var(--text);font-family:system-ui,-apple-system,"Sarabun","Noto Sans Thai",sans-serif;overflow-x:hidden}
+#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+.vignette{position:fixed;inset:0;z-index:1;pointer-events:none;background:radial-gradient(ellipse at center,transparent 40%,#05010acc 100%)}
+main{position:relative;z-index:2;max-width:560px;margin:0 auto;padding:44px 18px 150px;perspective:1200px}
+.scene{transform-style:preserve-3d;transition:transform .15s ease-out}
+h1{font-size:clamp(30px,7vw,44px);text-align:center;margin:0;letter-spacing:2px;font-weight:800;background:linear-gradient(180deg,#fff,#c77dff 60%,#7b2cbf);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 0 40px #9d4edd88;transform:translateZ(60px)}
+.sub{text-align:center;color:var(--muted);margin:10px 0 30px;transform:translateZ(30px)}
+.card{position:relative;background:linear-gradient(145deg,rgba(60,20,100,.45),rgba(10,3,20,.7));border:1px solid #c77dff40;border-radius:22px;padding:22px;backdrop-filter:blur(14px);box-shadow:0 20px 50px #000a,0 0 40px #7b2cbf44,inset 0 1px 0 #ffffff1a;margin-bottom:22px;transform:translateZ(20px);transition:transform .25s,box-shadow .25s}
+.card:hover{transform:translateZ(40px);box-shadow:0 30px 60px #000c,0 0 60px #9d4edd66}
+label{display:block;font-size:14px;color:var(--muted);margin-bottom:10px}
+input[type=url]{width:100%;padding:14px 16px;border-radius:14px;border:1px solid #5a189a;background:#0a0212cc;color:var(--text);font-size:16px;outline:none;transition:.2s}
+input[type=url]:focus{border-color:var(--glow);box-shadow:0 0 0 4px #c77dff30,0 0 20px #c77dff55}
+.drop{border:2px dashed #7b2cbf;border-radius:16px;padding:28px 18px;text-align:center;color:var(--muted);cursor:pointer;transition:.25s;background:#0a02125c}
+.drop:hover,.drop.over{border-color:var(--glow);color:var(--text);box-shadow:0 0 30px #c77dff44 inset;transform:scale(1.01)}
+.drop .icon{font-size:30px;display:block;margin-bottom:6px;filter:drop-shadow(0 0 10px #c77dff)}
+.drop input{display:none}
+.fname{margin-top:10px;font-size:13px;color:#e0aaff;min-height:18px;word-break:break-all}
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:3;padding:14px 18px calc(16px + env(safe-area-inset-bottom,0px));background:linear-gradient(180deg,transparent,#05010af0 40%)}
+.status{text-align:center;font-size:14px;color:var(--muted);min-height:20px;margin-bottom:10px;line-height:1.5}
+.bar{height:6px;border-radius:4px;background:#2a0f40;overflow:hidden;margin:0 auto 12px;max-width:560px;display:none}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#7b2cbf,#f0abfc);box-shadow:0 0 12px #c77dff;transition:width .2s}
+#dl{display:block;width:100%;max-width:560px;margin:0 auto;padding:18px;border:0;border-radius:18px;font-size:18px;font-weight:800;letter-spacing:2px;color:#fff;background:linear-gradient(180deg,#c77dff,#7b2cbf);box-shadow:0 8px 0 #3c0a66,0 16px 40px #9d4edd88,inset 0 2px 0 #ffffff55;cursor:pointer;transition:transform .1s,box-shadow .1s;transform-style:preserve-3d}
+#dl:active{transform:translateY(6px);box-shadow:0 2px 0 #3c0a66,0 6px 20px #9d4edd66,inset 0 2px 0 #ffffff55}
+#dl:disabled{opacity:.5;cursor:not-allowed}
+.note{font-size:12px;color:#8d7aa8;margin-top:24px;line-height:1.7;text-align:center;transform:translateZ(10px)}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<div class="vignette"></div>
+
+<main>
+  <div class="scene" id="scene">
+    <h1>BLACK HOLE SAVER</h1>
+    <p class="sub">วางลิงก์คลิป หรืออัปโหลดไฟล์ แล้วกดดาวน์โหลดด้านล่าง</p>
+
+    <div class="card">
+      <label for="url">🔗 ลิงก์คลิป (ลิงก์ไฟล์วิดีโอตรง เช่น .mp4)</label>
+      <input type="url" id="url" placeholder="https://example.com/video.mp4">
+    </div>
+
+    <div class="card">
+      <label>📁 อัปโหลดไฟล์คลิป</label>
+      <div class="drop" id="drop">
+        <span class="icon">🌌</span>
+        แตะเพื่อเลือกไฟล์ หรือลากไฟล์มาวางที่นี่
+        <input type="file" id="file" accept="video/*,image/*">
+      </div>
+      <div class="fname" id="fname"></div>
+    </div>
+
+    <p class="note">
+      บันทึกลงโฟลเดอร์ดาวน์โหลดของเครื่อง (มือถือไปที่ Downloads / Files) เข้าอัลบั้มรูปโดยตรงไม่ได้ ต้องย้ายเองจากแอปไฟล์ ใช้ได้เฉพาะคลิปที่คุณมีสิทธิ์ดาวน์โหลด
+    </p>
+  </div>
+</main>
+
+<div class="dock">
+  <div class="status" id="status">เลือกไฟล์หรือวางลิงก์ก่อน แล้วกดปุ่มด้านล่าง</div>
+  <div class="bar" id="bar"><i></i></div>
+  <button id="dl">⬇ ดาวน์โหลด</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* ---------- 3D black hole background ---------- */
+(function () {
+  const canvas = document.getElementById('bg');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(55, 1, 0.1, 1000);
+  cam.position.set(0, 3, 13);
+  cam.lookAt(0, 0, 0);
+
+  function radialTex(stops, size = 512) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    const grd = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    stops.forEach(([t, col]) => grd.addColorStop(t, col));
+    g.fillStyle = grd;
+    g.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(c);
+    return tex;
+  }
+
+  // Event horizon (pure black core)
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(2.1, 64, 64),
+    new THREE.MeshBasicMaterial({ color: 0x000000 })
+  );
+  scene.add(core);
+
+  // Purple halo / gravitational glow
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: radialTex([[0, 'rgba(199,125,255,0.9)'], [0.35, 'rgba(123,44,191,0.35)'], [0.6, 'rgba(60,10,100,0.12)'], [1, 'rgba(0,0,0,0)']]),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  halo.scale.set(11, 11, 1);
+  scene.add(halo);
+
+  // Accretion disk (tilted, spinning)
+  const group = new THREE.Group();
+  group.rotation.x = 1.2;
+  scene.add(group);
+  const disk = new THREE.Mesh(
+    new THREE.RingGeometry(2.4, 6.5, 160),
+    new THREE.MeshBasicMaterial({
+      map: radialTex([
+        [0, 'rgba(0,0,0,0)'], [0.36, 'rgba(0,0,0,0)'],
+        [0.42, 'rgba(255,240,255,1)'], [0.48, 'rgba(240,171,252,0.95)'],
+        [0.6, 'rgba(157,78,221,0.6)'], [0.8, 'rgba(90,24,154,0.25)'], [1, 'rgba(0,0,0,0)']
+      ]),
+      transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
+    })
+  );
+  group.add(disk);
+
+  // Second thinner ring for depth
+  const ring2 = new THREE.Mesh(
+    new THREE.RingGeometry(2.25, 2.6, 160),
+    new THREE.MeshBasicMaterial({ color: 0xf0abfc, transparent: true, opacity: 0.8, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  group.add(ring2);
+
+  // Starfield
+  const N = 1800, pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const r = 25 + Math.random() * 70, t = Math.random() * Math.PI * 2, p = Math.acos(2 * Math.random() - 1);
+    pos[i * 3] = r * Math.sin(p) * Math.cos(t);
+    pos[i * 3 + 1] = r * Math.sin(p) * Math.sin(t);
+    pos[i * 3 + 2] = r * Math.cos(p);
+  }
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xe9d5ff, size: 0.12, transparent: true, opacity: 0.9 }));
+  scene.add(stars);
+
+  // Mouse parallax
+  let mx = 0, my = 0;
+  addEventListener('pointermove', e => {
+    mx = e.clientX / innerWidth - 0.5;
+    my = e.clientY / innerHeight - 0.5;
+  });
+
+  function resize() {
+    renderer.setSize(innerWidth, innerHeight, false);
+    cam.aspect = innerWidth / innerHeight;
+    cam.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  function loop() {
+    requestAnimationFrame(loop);
+    disk.rotation.z += 0.004;
+    ring2.rotation.z -= 0.006;
+    stars.rotation.y += 0.0004;
+    cam.position.x += (mx * 4 - cam.position.x) * 0.04;
+    cam.position.y += (3 - my * 3 - cam.position.y) * 0.04;
+    cam.lookAt(0, 0, 0);
+    renderer.render(scene, cam);
+  }
+  loop();
+})();
+
+/* ---------- 3D tilt on the UI ---------- */
+const scene3d = document.getElementById('scene');
+addEventListener('pointermove', e => {
+  const x = e.clientX / innerWidth - 0.5, y = e.clientY / innerHeight - 0.5;
+  scene3d.style.transform = `rotateX(${-y * 6}deg) rotateY(${x * 8}deg)`;
+});
+
+/* ---------- Download logic ---------- */
+const $ = id => document.getElementById(id);
+const st = $('status'), bar = $('bar'), fill = bar.querySelector('i'), dl = $('dl');
+const say = t => st.textContent = t;
+let chosenFile = null;
+
+function saveBlob(blob, name) {
+  const a = document.createElement('a');
+  const u = URL.createObjectURL(blob);
+  a.href = u; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 10000);
+}
+function nameFrom(url) {
+  try { return new URL(url).pathname.split('/').pop() || 'clip.mp4'; }
+  catch { return 'clip.mp4'; }
+}
+function pickFile(f) {
+  if (!f) return;
+  chosenFile = f;
+  $('fname').textContent = '✔ ' + f.name;
+  say('พร้อมบันทึก ' + f.name);
+}
+
+async function downloadLink(url) {
+  bar.style.display = 'block'; fill.style.width = '0%';
+  say('กำลังดาวน์โหลดจากลิงก์...');
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const total = +res.headers.get('content-length') || 0;
+    const reader = res.body.getReader();
+    const chunks = [];
+    let got = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      if (total) fill.style.width = (got / total * 100) + '%';
+    }
+    saveBlob(new Blob(chunks, { type: res.headers.get('content-type') || 'application/octet-stream' }), nameFrom(url));
+    say('บันทึกไฟล์แล้ว ✓');
+  } catch (e) {
+    window.open(url, '_blank', 'noopener');
+    say('ดาวน์โหลดตรงไม่ได้ (อาจติด CORS) เปิดในแท็บใหม่แทน กดค้างที่วิดีโอเพื่อบันทึก');
+  } finally {
+    setTimeout(() => bar.style.display = 'none', 1200);
+  }
+}
+
+dl.onclick = async () => {
+  const url = $('url').value.trim();
+  dl.disabled = true;
+  try {
+    if (chosenFile) {
+      say('กำลังบันทึก ' + chosenFile.name + ' ...');
+      saveBlob(chosenFile, chosenFile.name);
+      say('บันทึกแล้ว: ' + chosenFile.name + ' ✓');
+    } else if (/^https?:\/\//i.test(url)) {
+      await downloadLink(url);
+    } else {
+      say('⚠ เลือกไฟล์ หรือใส่ลิงก์ที่ขึ้นต้นด้วย https:// ก่อน');
+    }
+  } finally {
+    dl.disabled = false;
+  }
+};
+
+$('file').onchange = e => pickFile(e.target.files[0]);
+const d = $('drop');
+d.onclick = () => $('file').click();
+['dragenter', 'dragover'].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.remove('over'); }));
+d.addEventListener('drop', e => pickFile(e.dataTransfer.files[0]));
+</script>
+</body>
+</html>
