@@ -2625,6 +2625,10 @@ local function buildMain()
 			["Goes to your own pen and places them."] = "กลับไปที่สวนตัวเองแล้ววางให้",
 			["Fused 3x %s"] = "ฟิว %s 3 ตัวแล้ว",
 			["Placed a fused egg"] = "วางไข่ฟิวแล้ว",
+			["Could not walk to your pen"] = "วิ่งไปที่คอกไม่สำเร็จ",
+			["Egg Spacing"] = "ระยะห่างไข่",
+			["Walk Speed"] = "ความเร็ววิ่ง",
+			["Runs to your own pen (noclip, no teleport) and places them close together."] = "วิ่งทะลุไปคอกของคุณแล้ววางไข่ชิดกัน",
 			["Go to your own pen first"] = "เดินไปที่คอกของตัวเองก่อน",
 			["Game remotes not found"] = "ไม่พบ Remote ของเกม",
 			["Stopped: %s"] = "หยุดแล้ว: %s",
@@ -2696,6 +2700,60 @@ local function buildMain()
 			return math.abs(p.X) <= pad.Size.X / 2 + 14 and math.abs(p.Z) <= pad.Size.Z / 2 + 14
 		end
 
+		-- walk (no teleport) to the pen at walkSpeed, noclipping through everything on the way;
+		-- speed and collisions are restored when it ends (arrived, timed out, died or script stopped)
+		local walkSpeed = 20
+		local function walkToPad(pad, timeout)
+			local char = LocalPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if not (hum and root) or hum.Health <= 0 then return false end
+			local goal = pad.Position + Vector3.new(0, pad.Size.Y / 2 + 3, 0)
+			local deadline = os.clock() + (timeout or 25)
+			local oldSpeed = hum.WalkSpeed
+			local wasSolid = {}
+			for _, d in ipairs(char:GetDescendants()) do
+				if d:IsA("BasePart") then wasSolid[d] = d.CanCollide end
+			end
+			local noclip = game:GetService("RunService").Stepped:Connect(function()
+				for _, d in ipairs(char:GetDescendants()) do
+					if d:IsA("BasePart") then
+						if wasSolid[d] == nil then wasSolid[d] = d.CanCollide end
+						d.CanCollide = false
+					end
+				end
+			end)
+			hum.WalkSpeed = walkSpeed
+			local arrived = false
+			while Alive and os.clock() < deadline do
+				if hum.Health <= 0 or not root.Parent then break end
+				if nearPad(pad) then arrived = true break end
+				hum:MoveTo(goal) -- re-issued every tick, MoveTo times out after ~8 s
+				task.wait(0.1)
+			end
+			noclip:Disconnect()
+			for part, solid in pairs(wasSolid) do
+				if part.Parent then part.CanCollide = solid end
+			end
+			if hum.Parent then
+				hum.WalkSpeed = oldSpeed
+				if arrived then hum:MoveTo(root.Position) end -- stop walking
+			end
+			return arrived
+		end
+
+		-- eggs go in a tight grid around the pen centre; spacing is the slider, the counter resets when the toggle turns on
+		local eggSpacing, eggCols, eggSlots, eggIndex = 3, 4, 16, 0
+		local function nextEggPos(pad)
+			local i = eggIndex % eggSlots
+			local row, col = math.floor(i / eggCols), i % eggCols
+			local x = (col - (eggCols - 1) / 2) * eggSpacing
+			local z = (row - (eggSlots / eggCols - 1) / 2) * eggSpacing
+			x = math.clamp(x, -pad.Size.X * 0.45, pad.Size.X * 0.45)
+			z = math.clamp(z, -pad.Size.Z * 0.45, pad.Size.Z * 0.45)
+			return pad.CFrame:PointToWorldSpace(Vector3.new(x, pad.Size.Y / 2, z))
+		end
+
 		-- one loop per toggle; "busy" keeps the two features from sending at the same time
 		local function makeLoop(step)
 			local run = 0
@@ -2756,30 +2814,22 @@ local function buildMain()
 			if not nearPad(pad) then
 				if os.clock() - warned < 10 then return nil end
 				warned = os.clock()
-				request("ReturnHome")
-				task.wait(1.5)
-				if not nearPad(pad) then -- ReturnHome did not land by the pen: move there
-					local char = LocalPlayer.Character
-					if not char then return nil end
-					char:PivotTo(CFrame.new(pad.Position + Vector3.new(0, pad.Size.Y / 2 + 4, 0)))
-					task.wait(0.75)
-				end
-				if not nearPad(pad) then
-					Hub:Notify("Go to your own pen first")
+				if not walkToPad(pad, 25) then
+					Hub:Notify("Could not walk to your pen")
 					return nil
 				end
+				task.wait(0.3)
 			end
 			local held, holdMsg = request("HoldPet", eggUid)
 			if not held then return false, holdMsg end
 			task.wait(0.3)
 			local pos
 			if LocalPlayer:GetAttribute("PenPetsMode") ~= "Ours" then
-				local x = (math.random() - 0.5) * pad.Size.X * 0.7
-				local z = (math.random() - 0.5) * pad.Size.Z * 0.7
-				pos = pad.CFrame:PointToWorldSpace(Vector3.new(x, pad.Size.Y / 2, z))
+				pos = nextEggPos(pad)
 			end
 			local ok, msg = request("PlaceHeldPet", pos)
 			if ok then
+				eggIndex += 1
 				Hub:Notify("Placed a fused egg")
 			else
 				request("HoldPet", nil)
@@ -2800,8 +2850,17 @@ local function buildMain()
 		local eggSec = page:Section("Fused Eggs", true, 2)
 		local placeToggle
 		placeToggle = eggSec:Toggle({Name = "Auto Place Fused Eggs", NoSave = true,
-			Description = "Goes to your own pen and places them.",
-			Callback = function(on) placeLoop(on, placeToggle) end})
+			Description = "Runs to your own pen (noclip, no teleport) and places them close together.",
+			Callback = function(on)
+				if on then eggIndex = 0 end
+				placeLoop(on, placeToggle)
+			end})
+		eggSec:Slider({Name = "Walk Speed", Min = 8, Max = 60, Step = 1, Default = walkSpeed,
+			Format = function(v) return string.format("%d", v) end,
+			Callback = function(v) walkSpeed = v end})
+		eggSec:Slider({Name = "Egg Spacing", Min = 1, Max = 8, Step = 0.5, Default = eggSpacing,
+			Format = function(v) return string.format("%.1f studs", v) end,
+			Callback = function(v) eggSpacing = v end})
 	end
 
 	-- Settings (pinned) -------------------------------------------------------
