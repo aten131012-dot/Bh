@@ -5,12 +5,12 @@
 	- Press  -  (top right of the window) to hide it. Tap the screen 2 times quickly to bring it back.
 	- Category "ยานพาหนะ": faster acceleration for the motorbike you are sitting on.
 	  Top speed is NOT changed. The bike only gets to its top speed sooner
-	  (stock is about 10 s, default here is 7.5 s, slider 6 - 10 s).
+	  (stock is about 10 s, default here is 8 s, slider 6.5 - 10 s; the boost fades in over 2 s).
 
 	How it works (from the game dump, BikeSpecs.accel):
 	  the bike model carries Tune_Low / Tune_Mid / Tune_Top power multipliers that the client physics reads.
 	  They are multiplied by 10 / Time while you sit on the bike and put back when you get off or turn it off.
-	  Tune_Top is skipped on a bike that has Tune_GearMult > 1, because there it would also raise the top speed.
+	  Only Tune_Low / Tune_Mid are scaled by default. CONFIG.ScaleTop = true adds Tune_Top (skipped on bikes with Tune_GearMult > 1).
 ]]
 
 local Players = game:GetService("Players")
@@ -23,9 +23,12 @@ local LocalPlayer = Players.LocalPlayer
 local CONFIG = {
 	GuiName = "NEXORA_SiamAccel",
 	StockTime = 10,    -- seconds the stock bike needs to reach top speed
-	DefaultTime = 7.5, -- target time with the script
-	MinTime = 6,
+	DefaultTime = 8,   -- target time with the script (closer to 10 = smaller change for the server to notice)
+	MinTime = 6.5,
 	MaxTime = 10,
+	BrakeHold = 1.5,    -- seconds the boost stays OFF after the brake is released (it is OFF while braking)
+	RampSeconds = 2,    -- the boost fades in over this many seconds after you sit on the bike
+	ScaleTop = false,   -- true also scales Tune_Top (stronger, but touches the top end of the curve)
 	DoubleTapGap = 0.4,   -- seconds between the 2 taps that show the UI
 	DoubleTapDist = 80,   -- max pixels between the 2 taps
 }
@@ -80,7 +83,8 @@ end
 
 local gui = new("ScreenGui", {
 	Name = CONFIG.GuiName, ResetOnSpawn = false, IgnoreGuiInset = true,
-	DisplayOrder = 999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	DisplayOrder = 100, -- below the game's human-check screen (200), so it can always be tapped
+	 ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 })
 pcall(function() if syn and syn.protect_gui then syn.protect_gui(gui) end end)
 gui.Parent = pickParent()
@@ -292,7 +296,17 @@ local function setStatus(s)
 	if statusLbl and statusLbl.Text ~= s then statusLbl.Text = s end
 end
 
-local bike, orig = nil, {}
+local bike, orig, rampStart, brakeUntil = nil, {}, 0, 0
+
+-- true while the brake is held: Space, the on-screen brake button, or S / reverse input while rolling forward
+local function braking()
+	if LocalPlayer:GetAttribute("TouchBrake") == true then return true end
+	if UIS:IsKeyDown(Enum.KeyCode.Space) then return true end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local seat = hum and hum.SeatPart
+	return seat ~= nil and seat:IsA("VehicleSeat") and seat.ThrottleFloat < -0.1
+end
 
 local function seatedBike()
 	local char = LocalPlayer.Character
@@ -324,26 +338,38 @@ local function apply()
 	end
 	if bike ~= b then
 		bike = b
+		rampStart = os.clock()
 		local keys = {"Tune_Low", "Tune_Mid"}
 		local gm = b:GetAttribute("Tune_GearMult")
-		if not (type(gm) == "number" and gm > 1) then table.insert(keys, "Tune_Top") end
+		if CONFIG.ScaleTop and not (type(gm) == "number" and gm > 1) then table.insert(keys, "Tune_Top") end
 		for _, k in ipairs(keys) do
 			local v = b:GetAttribute(k)
 			orig[k] = type(v) == "number" and v or false
 		end
 	end
-	local f = CONFIG.StockTime / cfg.Time
+	if braking() then brakeUntil = os.clock() + CONFIG.BrakeHold end
+	if os.clock() < brakeUntil then
+		-- stock values while braking and right after, then the boost fades in again
+		for k, o in pairs(orig) do
+			if b:GetAttribute(k) ~= (o or nil) then b:SetAttribute(k, o or nil) end
+		end
+		rampStart = brakeUntil
+		setStatus("สถานะ: พักเร่ง (เบรก)")
+		return
+	end
+	local full = CONFIG.StockTime / cfg.Time
+	local f = 1 + (full - 1) * math.clamp((os.clock() - rampStart) / CONFIG.RampSeconds, 0, 1)
 	for k, o in pairs(orig) do
 		local want = (o or 1) * f
 		if b:GetAttribute(k) ~= want then b:SetAttribute(k, want) end
 	end
-	setStatus(string.format("สถานะ: กำลังเร่ง ถึงเต็มใน ~%.1f วิ (x%.2f)", cfg.Time, f))
+	setStatus(string.format("สถานะ: กำลังเร่ง เป้า ~%.1f วิ (x%.2f)", cfg.Time, f))
 end
 
 task.spawn(function()
 	while alive do
 		pcall(apply)
-		task.wait(0.2)
+		task.wait(0.1)
 	end
 	pcall(restore)
 end)
@@ -357,7 +383,7 @@ end)
 addSlider(vehicle, "เวลาถึงความเร็วเต็ม", CONFIG.MinTime, CONFIG.MaxTime, 0.5, CONFIG.DefaultTime, "%.1f วิ", function(v)
 	cfg.Time = v
 end)
-addLabel(vehicle, "ปกติประมาณ 10 วิ ตั้งที่ 7.5 วิ = ถึงเต็มใน 7-8 วิ", 40)
+addLabel(vehicle, "ปกติประมาณ 10 วิ ตั้งที่ 8 วิ เป็นค่ากลางที่เสี่ยงน้อยสุด", 40)
 
 local settings = addTab("ตั้งค่า", 2)
 addLabel(settings, "กด - เพื่อซ่อน แล้วแตะจอ 2 ครั้งเพื่อเปิดอีกครั้ง", 46)
