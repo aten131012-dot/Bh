@@ -191,7 +191,7 @@ do
 -- Logo / background images. Other users do not have your workspace files, so each image can come from:
 --   a file in the executor workspace -> IMG_ID (Roblox image asset id) -> embedded copy below -> IMG_URL (direct link)
 -- Leave IMG_ID / IMG_URL as "" to skip them. Embedded copies are written once into the Crossblade folder.
-local IMG_ID  = {["crossblade_logo.jpg"] = "89998487263134",["crossblade_bg_1.jpg"] = "", ["crossblade_bg_2.jpg"] = ""}
+local IMG_ID  = {["crossblade_logo.jpg"] = "", ["crossblade_bg_1.jpg"] = "", ["crossblade_bg_2.jpg"] = ""}
 local IMG_URL = {["crossblade_logo.jpg"] = "", ["crossblade_bg_1.jpg"] = "", ["crossblade_bg_2.jpg"] = ""}
 local IMG_B64 = {
 ["crossblade_logo.jpg"] = [==[
@@ -3044,7 +3044,7 @@ local Param = {
 	auraRange = 12, throwRange = 90, throwInterval = 1.2,
 	shootRange = 220, shootInterval = 0.9, lockSmooth = 12, warnDist = 45,
 	hitbox = 15, flingTime = 1.2, flingDur = 4, flingPower = 6, walk = 32, jump = 70, zoom = 400, flySpeed = 60,
-	boxCount = 1, boxDelay = 1.5,
+	boxCount = 1, boxDelay = 1.5, leadGun = 100, leadKnife = 100,
 }
 for k, v in pairs(Config.p) do if Param[k] ~= nil and type(v) == type(Param[k]) then Param[k] = v end end
 
@@ -3324,17 +3324,48 @@ local function netPing()
 end
 -- where the target will be when a projectile sent now arrives: velocity * (ping + flight time).
 -- projSpeed/from are only given for projectiles that fly (thrown knife); the gun is treated as instant.
-local function predictPos(p, part, projSpeed, from)
+-- target velocity from our own position samples (last ~0.15 s); more reliable than the replicated velocity
+local velTrack = {}
+bind(RunService.Heartbeat, function()
+	local now = os.clock()
+	for _, p in ipairs(Players:GetPlayers()) do
+		local r = p ~= LP and hrp(p.Character)
+		if r then
+			local h = velTrack[p]
+			if not h then h = {}; velTrack[p] = h end
+			h[#h + 1] = {now, r.Position}
+			while #h > 2 and now - h[1][1] > 0.15 do table.remove(h, 1) end
+		else
+			velTrack[p] = nil
+		end
+	end
+end)
+bind(Players.PlayerRemoving, function(p) velTrack[p] = nil end)
+local function trackedVel(p, part)
+	local h = velTrack[p]
+	if h and #h >= 2 then
+		local a, b = h[1], h[#h]
+		local dt = b[1] - a[1]
+		if dt > 0.04 then
+			local v = (b[2] - a[2]) / dt
+			if v.Magnitude < 80 then return v end -- bigger jumps are teleports, not walking
+		end
+	end
+	return part.AssemblyLinearVelocity
+end
+-- where the target will be when a projectile sent now arrives: velocity * (ping * scale + flight time).
+-- projSpeed/from are only given for projectiles that fly (thrown knife, straight line); the gun is treated as instant.
+local function predictPos(p, part, projSpeed, from, scale)
 	local pos = part.Position
-	local v = part.AssemblyLinearVelocity
+	local v = trackedVel(p, part)
 	local h = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
 	if h and h.FloorMaterial ~= Enum.Material.Air then v = Vector3.new(v.X, 0, v.Z) end
 	if v.Magnitude < 1.5 then return pos end
 	if v.Magnitude > 50 then v = v.Unit * 50 end
-	local pg = netPing()
+	local pg = netPing() * (scale or 1)
 	local t = pg
 	if projSpeed and from then
-		for _ = 1, 3 do t = pg + (pos + v * t - from).Magnitude / projSpeed end
+		for _ = 1, 4 do t = pg + (pos + v * t - from).Magnitude / projSpeed end
 	end
 	return pos + v * math.clamp(t, 0, 0.8)
 end
@@ -3360,6 +3391,21 @@ local function knifeTarget(needVisible)
 	end
 	return best, best and hrp(best.Character)
 end
+-- nearest murderer/zombie, preferring one with a clear line to us (a wall eats a normal shot)
+local function gunTarget()
+	local me = myPos()
+	local best, bd, any, ad
+	for _, p in ipairs(hostiles()) do
+		local r = hrp(p.Character)
+		if r and me then
+			local d = dist(r.Position, me)
+			if not ad or d < ad then any, ad = p, d end
+			if (not bd or d < bd) and visible(me, p) then best, bd = p, d end
+		end
+	end
+	local t = best or any
+	return t, t and hrp(t.Character)
+end
 -- origin placed beside the target, on the shooter's side, so nothing sits between muzzle and body
 local function magicOrigin(aim)
 	local r = hrp()
@@ -3380,7 +3426,7 @@ local function fireGunAt(t, part, magicOn)
 	if not remote then return false end
 	equip(gun)
 	if not (part.Parent and alive(t)) then return false end
-	local aim = predictPos(t, part)
+	local aim = predictPos(t, part, nil, nil, Param.leadGun / 100)
 	local att = r:FindFirstChild("GunRaycastAttachment")
 	local origin = att and att.WorldCFrame or r.CFrame
 	if magicOn then origin = magicOrigin(aim) end
@@ -3391,24 +3437,25 @@ end
 -- rewrites the arguments of the game's own Shoot / KnifeThrown calls (called from the __namecall hook)
 local function aimRewrite(remote, n, args)
 	if n == "Shoot" then
-		if not (State.lock or State.magic) or iAmMurderer() then return end
-		local t = nearestOf(hostiles())
-		local part = t and hrp(t.Character)
+		if not (State.lockGun or State.magic) or iAmMurderer() then return end
+		local t, part
+		if State.magic then t = nearestOf(hostiles()); part = t and hrp(t.Character)
+		else t, part = gunTarget() end
 		if not part then return end
-		local aim = predictPos(t, part)
+		local aim = predictPos(t, part, nil, nil, Param.leadGun / 100)
 		local from = typeof(args[1]) == "CFrame" and args[1] or nil
 		if State.magic then args[1] = magicOrigin(aim)
 		elseif from then args[1] = CFrame.lookAt(from.Position, aim) end
 		args[2] = CFrame.new(aim)
 	elseif n == "KnifeThrown" then
-		if not State.lock then return end
+		if not State.lockKnife then return end
 		local t, part = knifeTarget(true)
 		if not part then return end
 		local tool = remote.Parent and remote.Parent.Parent -- Tool.Events.KnifeThrown
 		local speed = tool and tool:GetAttribute("ThrowSpeed")
 		if type(speed) ~= "number" or speed <= 0 then speed = KNIFE_SPEED_DEFAULT end
 		local from = typeof(args[1]) == "CFrame" and args[1].Position or myPos()
-		args[2] = CFrame.new(predictPos(t, part, speed, from))
+		args[2] = CFrame.new(predictPos(t, part, speed, from, Param.leadKnife / 100))
 	end
 end
 local function throwKnifeAt(pos)
@@ -3444,9 +3491,9 @@ local function stab(p)
 	return true
 end
 local lastThrowBtn = 0
-local function leadPos(p, part) return predictPos(p, part) end
+local function leadPos(p, part) return predictPos(p, part, KNIFE_SPEED_DEFAULT, myPos(), Param.leadKnife / 100) end
 local function shootButtonAction()
-	local t = nearestOf(hostiles())
+	local t = State.magic and nearestOf(hostiles()) or gunTarget()
 	if not t then notify({"ไม่มีเป้าหมาย", "No target"}, {"ไม่พบฆาตกร/ซอมบี้", "No murderer/zombie found"}); return end
 	fireGunAt(t, hrp(t.Character), State.magic)
 end
@@ -3471,7 +3518,7 @@ local function magicKnifeAction()
 	equip(knife)
 	if not part.Parent then return end
 	lastThrowBtn = os.clock()
-	local aim = predictPos(t, part)
+	local aim = predictPos(t, part, nil, nil, Param.leadKnife / 100)
 	thrown:FireServer(magicOrigin(aim), CFrame.new(aim))
 end
 local function throwButtonAction()
@@ -3830,40 +3877,30 @@ Features.throwNearest = {
 		end)
 	end,
 }
--- target lock: the real work happens in the namecall hook (aimRewrite); no on-screen label
-Features.lock = {
+-- gun lock / knife lock are separate switches; the work happens in the namecall hook (aimRewrite), no on-screen label
+Features.lockGun = {
 	start = function()
 		if not (hookmetamethod and getnamecallmethod and checkcaller) then
-			notify({"ตัวรันไม่รองรับ hook", "Executor lacks hooking"}, {"ล็อกเป้าใช้ไม่ได้ในตัวรันนี้", "Target lock needs hookmetamethod"})
+			notify({"ตัวรันไม่รองรับ hook", "Executor lacks hooking"}, {"ล็อกปืน/มีดใช้ไม่ได้ในตัวรันนี้", "Aim lock needs hookmetamethod"})
 		end
 	end,
 }
--- camera lock on the murderer (the old "lock" behaviour)
-Features.lockCam = (function()
-	local tag
-	return {
-		start = function()
-			if not tag then
-				tag = new("TextLabel", {Parent = gui, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 110), Size = UDim2.fromOffset(260, 26), BackgroundColor3 = C.Black, BackgroundTransparency = 0.35, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = ROLE_COLOR and ROLE_COLOR.Murderer or C.Bad, ZIndex = 30})
-				corner(tag, 8)
-			end
-			tag.Visible = true
-			RunService:BindToRenderStep("CB_Lock", Enum.RenderPriority.Camera.Value + 1, function(dt)
-				local _, p = murdererRoot()
-				local part = p and aimPartOf(p)
-				tag.TextColor3 = Color3.fromRGB(255, 70, 70)
-				tag.Text = part and ("ล็อกฆาตกร: " .. p.DisplayName .. " (@" .. p.Name .. ")") or "ยังไม่พบฆาตกร"
-				if not part then return end
-				local cf = Camera.CFrame
-				Camera.CFrame = cf:Lerp(CFrame.lookAt(cf.Position, part.Position), 1 - math.exp(-Param.lockSmooth * dt))
-			end)
-		end,
-		stop = function()
-			pcall(function() RunService:UnbindFromRenderStep("CB_Lock") end)
-			if tag then tag.Visible = false end
-		end,
-	}
-end)()
+Features.lockKnife = {start = Features.lockGun.start}
+-- camera lock on the murderer (no label)
+Features.lockCam = {
+	start = function()
+		RunService:BindToRenderStep("CB_Lock", Enum.RenderPriority.Camera.Value + 1, function(dt)
+			local _, p = murdererRoot()
+			local part = p and aimPartOf(p)
+			if not part then return end
+			local cf = Camera.CFrame
+			Camera.CFrame = cf:Lerp(CFrame.lookAt(cf.Position, part.Position), 1 - math.exp(-Param.lockSmooth * dt))
+		end)
+	end,
+	stop = function()
+		pcall(function() RunService:UnbindFromRenderStep("CB_Lock") end)
+	end,
+}
 local btnShoot = makeFloat("SHOOT", UDim2.new(1, -70, 1, -240), C.Bad, shootButtonAction, "85299300254304")
 local btnThrow = makeFloat("THROW", UDim2.new(1, -150, 1, -190), C.Warn, throwButtonAction, "16184391378")
 Features.btnShoot = {start = function() btnShoot.Visible = true end, stop = function() btnShoot.Visible = false end}
@@ -4100,7 +4137,7 @@ Features.hitbox = (function()
 		if self.ClassName ~= "RemoteEvent" or State._flinging then return false end
 		local n = self.Name
 		if n ~= "Shoot" and n ~= "KnifeThrown" and n ~= "KnifeStabbed" then return false end
-		local aiming = (State.lock or State.magic) and n ~= "KnifeStabbed"
+		local aiming = (State.lockGun or State.lockKnife or State.magic) and n ~= "KnifeStabbed"
 		if not (State.hitbox or aiming) then return false end
 		local args = table.pack(...)
 		if n == "KnifeStabbed" then
@@ -5583,8 +5620,14 @@ note(pc, {"เปิดแล้วจะถือปืนและเสกก
 slider(pc, "shootRange", {"ระยะยิง", "Shoot range"}, 40, 400, 10, "")
 slider(pc, "shootInterval", {"ดีเลย์ยิง (วิ)", "Shoot delay (s)"}, 0.3, 4, 0.1, "s")
 section(pc, {"เล็ง / ปุ่มบนจอ", "AIM / ON-SCREEN"})
-toggle(pc, "lock", {"ล็อกเป้า", "Target lock"})
-note(pc, {"ยิงหรือปาเมื่อไหร่ เข้าเป้าเอง คำนวณดักทางจากความเร็ว ระยะ ปิง และความเร็วมีดให้อัตโนมัติ (ถือปืน = ฆาตกรหรือซอมบี้ที่ใกล้สุดในโหมดซอมบี้ / ถือมีด = คนที่ใกล้สุดที่มองเห็น)", "Whenever you shoot or throw it lands on the target by itself; lead is computed from speed, distance, ping and knife speed (gun = murderer or nearest zombie in zombie mode / knife = nearest visible player). Needs hookmetamethod"})
+toggle(pc, "lockGun", {"ล็อกปืน (ยิงเข้าเป้า)", "Gun lock (shots hit target)"})
+note(pc, {"ยิงเมื่อไหร่ กระสุนเข้าฆาตกรหรือซอมบี้ที่ใกล้สุดเอง (เลือกคนที่ไม่มีของบังก่อน) คำนวณดักทางจากความเร็วเป้าและปิง", "Whenever you shoot, the bullet goes to the nearest murderer/zombie (unobstructed ones first); lead from target speed and ping. Needs hookmetamethod"})
+slider(pc, "leadGun", {"ความแรงการดักทางปืน (%)", "Gun lead strength (%)"}, 0, 200, 5, "%")
+note(pc, {"100 = ตามที่คำนวณได้ · ถ้ากระสุนไปเลยหน้าเป้าให้ลด · ถ้าตามหลังเป้าให้เพิ่ม", "100 = as calculated · lower it if shots land ahead of the target · raise it if they land behind"})
+toggle(pc, "lockKnife", {"ล็อกมีด (ปามีดเข้าเป้า)", "Knife lock (throws hit target)"})
+note(pc, {"ปามีดเมื่อไหร่ มีดเข้าคนที่ใกล้สุดที่มองเห็นเอง คำนวณดักทางจากความเร็วเป้า ระยะ ปิง และความเร็วมีด", "Whenever you throw, the knife goes to the nearest visible player; lead from target speed, distance, ping and knife speed. Needs hookmetamethod"})
+slider(pc, "leadKnife", {"ความแรงการดักทางมีด (%)", "Knife lead strength (%)"}, 0, 200, 5, "%")
+note(pc, {"100 = ตามที่คำนวณได้ · ถ้ามีดไปเลยหน้าเป้าให้ลด · ถ้าตามหลังเป้าให้เพิ่ม", "100 = as calculated · lower it if knives land ahead of the target · raise it if they land behind"})
 toggle(pc, "lockCam", {"ล็อกกล้องใส่ฆาตกร (บอกชื่อ)", "Camera lock on murderer (shows name)"})
 slider(pc, "lockSmooth", {"ความเร็วล็อกกล้อง", "Camera lock speed"}, 2, 40, 1, "")
 toggle(pc, "btnShoot", {"ปุ่มยิงบนจอ", "On-screen shoot button"})
