@@ -5,7 +5,7 @@
 	- Press  -  (top right of the window) to hide it. Tap the screen 2 times quickly to bring it back.
 	- Category "ยานพาหนะ": faster acceleration for the motorbike you are sitting on.
 	  Top speed is NOT changed. The bike only gets to its top speed sooner
-	  (stock is about 10 s, default here is 8 s, slider 6.5 - 10 s; the boost fades in over 2 s).
+	  (stock is about 10 s, default here is 9 s, slider 8 - 10 s; the boost fades in over 3 s).
 
 	How it works (from the game dump, BikeSpecs.accel):
 	  the bike model carries Tune_Low / Tune_Mid / Tune_Top power multipliers that the client physics reads.
@@ -23,11 +23,11 @@ local LocalPlayer = Players.LocalPlayer
 local CONFIG = {
 	GuiName = "NEXORA_SiamAccel",
 	StockTime = 10,    -- seconds the stock bike needs to reach top speed
-	DefaultTime = 8,   -- target time with the script (closer to 10 = smaller change for the server to notice)
-	MinTime = 6.5,
+	DefaultTime = 9,   -- target time with the script (closer to 10 = smaller change for the server to notice)
+	MinTime = 8,       -- the slider cannot go below this, on purpose
 	MaxTime = 10,
-	BrakeHold = 1.5,    -- seconds the boost stays OFF after the brake is released (it is OFF while braking)
-	RampSeconds = 2,    -- the boost fades in over this many seconds after you sit on the bike
+	BrakeHold = 2,    -- seconds the boost stays OFF after the brake is released (it is OFF while braking)
+	RampSeconds = 3,    -- the boost fades in over this many seconds after you sit on the bike
 	ScaleTop = false,   -- true also scales Tune_Top (stronger, but touches the top end of the curve)
 	DoubleTapGap = 0.4,   -- seconds between the 2 taps that show the UI
 	DoubleTapDist = 80,   -- max pixels between the 2 taps
@@ -192,6 +192,7 @@ local function addToggle(page, name, desc, default, cb)
 	local btn = new("TextButton", {Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1)}, f)
 	track(btn.Activated:Connect(function() state = not state render() cb(state) end))
 	cb(state)
+	return function(v) state = v and true or false render() end
 end
 
 local function addSlider(page, name, min, max, step, default, fmt, cb)
@@ -297,6 +298,7 @@ local function setStatus(s)
 end
 
 local bike, orig, rampStart, brakeUntil = nil, {}, 0, 0
+local accelSet -- set later: switches the toggle off on screen
 
 -- true while the brake is held: Space, the on-screen brake button, or S / reverse input while rolling forward
 local function braking()
@@ -326,6 +328,14 @@ end
 
 local function apply()
 	local b = seatedBike()
+	-- fail-safe: the game marks a flagged player (GuardCursed) or bike (GuardTroll). Stop boosting at once.
+	if cfg.Accel and (LocalPlayer:GetAttribute("GuardCursed") or (b and b:GetAttribute("GuardTroll"))) then
+		cfg.Accel = false
+		if accelSet then accelSet(false) end
+		restore()
+		setStatus("สถานะ: ปิดเร่งให้เอง เกมแจ้งว่าถูกตรวจจับ")
+		return
+	end
 	if bike and b ~= bike then restore() end
 	if not b then
 		setStatus("สถานะ: ไม่ได้นั่งมอเตอร์ไซค์")
@@ -377,13 +387,13 @@ end)
 -- =============================== CATEGORIES ===============================
 local vehicle = addTab("ยานพาหนะ", 1)
 statusLbl = addLabel(vehicle, "สถานะ: ไม่ได้นั่งมอเตอร์ไซค์", 34)
-addToggle(vehicle, "เร่งความเร็วไวขึ้น", "ความเร็วสูงสุดเท่าเดิม แค่ถึงเต็มไวขึ้น ใช้ตอนนั่งมอเตอร์ไซค์", false, function(v)
+accelSet = addToggle(vehicle, "เร่งความเร็วไวขึ้น", "ความเร็วสูงสุดเท่าเดิม แค่ถึงเต็มไวขึ้น ใช้ตอนนั่งมอเตอร์ไซค์", false, function(v)
 	cfg.Accel = v
 end)
 addSlider(vehicle, "เวลาถึงความเร็วเต็ม", CONFIG.MinTime, CONFIG.MaxTime, 0.5, CONFIG.DefaultTime, "%.1f วิ", function(v)
 	cfg.Time = v
 end)
-addLabel(vehicle, "ปกติประมาณ 10 วิ ตั้งที่ 8 วิ เป็นค่ากลางที่เสี่ยงน้อยสุด", 40)
+addLabel(vehicle, "ปกติประมาณ 10 วิ ตั้งที่ 9 วิ = ต่างจากปกติน้อยสุด เลื่อนต่ำลงเสี่ยงขึ้น", 40)
 
 local settings = addTab("ตั้งค่า", 2)
 addLabel(settings, "กด - เพื่อซ่อน แล้วแตะจอ 2 ครั้งเพื่อเปิดอีกครั้ง", 46)
