@@ -2680,7 +2680,7 @@ local function buildMain()
 			local target = cfg.spd / KMH
 			local base = baseSpd[seat] or (120 / KMH)
 			local spdMult = math.max(0, (target - base) / math.max(base, 1))
-			local lchMult, accMult = cfg.lch / 100 * 2, cfg.acc / 100 * 4
+			local lchMult, accMult = (cfg.lch / 100) ^ 2 * 0.8, (cfg.acc / 100) ^ 2 * 1.2 -- soft curve: low values gentle, 100 still strong
 			local throttle = seat:IsA("VehicleSeat") and seat.ThrottleFloat or 0
 			local braking = brake or key(Enum.KeyCode.S, Enum.KeyCode.Down) or throttle < -0.1
 			local driving = gas or key(Enum.KeyCode.W, Enum.KeyCode.Up) or throttle > 0.1
